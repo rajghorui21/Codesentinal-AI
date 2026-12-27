@@ -7,7 +7,7 @@ ruff>=0.9,<1
 bandit>=1.8,<2
 python-dotenv>=1.0,<2
 
-celery[redis]>=5.4,<6
+celery[redis]>=5.7.0,<6
 PyJWT[crypto]>=2.10,<3
 alembic>=1.14,<2
 tree-sitter>=0.25,<0.28
