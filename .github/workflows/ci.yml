@@ -1,0 +1,32 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest backend/tests -q
+      - run: python -m alembic upgrade head
+      - run: python -m alembic check
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+      - run: python scripts/configure.py init
+      - run: docker compose up -d --build --wait
+      - run: curl --retry 10 --retry-connrefused --fail http://127.0.0.1:8160/api/jobs
+      - run: docker compose exec -T worker celery -A backend.app.automation:queue inspect ping --timeout 10
+      - run: docker compose exec -T app python -m alembic check
+      - run: docker compose exec -T app python -m pytest -p no:cacheprovider backend/tests -q
+      - if: always()
+        run: docker compose down

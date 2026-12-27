@@ -1,0 +1,104 @@
+name: codesentinel
+x-storage: &storage
+  DATABASE_URL: postgresql+psycopg://sentinel:${POSTGRES_PASSWORD:?Initialize .env first}@db:5432/codesentinel
+  REDIS_URL: redis://redis:6379/0
+  PYTHONDONTWRITEBYTECODE: '1'
+x-integrations: &integrations
+  <<: *storage
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+  GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
+  GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+  GITHUB_PRIVATE_KEY_BASE64: ${GITHUB_PRIVATE_KEY_BASE64:-}
+  POLL_OPEN_PRS: ${POLL_OPEN_PRS:-false}
+  AUTO_PUBLISH: ${AUTO_PUBLISH:-false}
+  AUTO_AI_REPO_IDS: ${AUTO_AI_REPO_IDS:-}
+  MAX_BRANCHES: ${MAX_BRANCHES:-10}
+  AI_IMPORT_CONTEXT: ${AI_IMPORT_CONTEXT:-false}
+  AI_PROVIDER: ${AI_PROVIDER:-openai}
+  OLLAMA_HOST: host.docker.internal
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+  OPENAI_INPUT_PER_MILLION: ${OPENAI_INPUT_PER_MILLION:-}
+  OPENAI_OUTPUT_PER_MILLION: ${OPENAI_OUTPUT_PER_MILLION:-}
+x-runtime: &runtime
+  image: codesentinel:local
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=96m,mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 1g
+  cpus: 2
+  pids_limit: 192
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  app:
+    <<: *runtime
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-8160}:8000"
+    command: ["sh","-ec","python -m alembic upgrade head && exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    environment:
+      <<: *integrations
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_OWNER_ID: ${GITHUB_OWNER_ID:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready',timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 6
+      start_period: 20s
+  worker:
+    <<: *runtime
+    pull_policy: never
+    depends_on:
+      app:
+        condition: service_healthy
+    environment: *integrations
+    command: ["celery","-A","backend.app.automation:queue","worker","--beat","--schedule=/tmp/codesentinel-beat","--concurrency=2","--loglevel=INFO"]
+    healthcheck:
+      test: ["CMD-SHELL","celery -A backend.app.automation:queue inspect ping --destination celery@$$HOSTNAME --timeout 5"]
+      start_period: 20s
+      interval: 45s
+      timeout: 12s
+      retries: 4
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server","--appendonly","yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      retries: 10
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: codesentinel
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Initialize .env first}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U sentinel -d codesentinel"]
+      interval: 5s
+      retries: 10
+volumes:
+  postgres_data:
+  redis_data:

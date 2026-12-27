@@ -1,0 +1,27 @@
+# Optional override for a dedicated server with DNS and GitHub authentication.
+services:
+  app:
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Configure the HTTPS origin}
+      GITHUB_OWNER_ID: ${GITHUB_OWNER_ID:?Configure the owner}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Configure GitHub sign in}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Configure GitHub sign in}
+      SESSION_SECRET: ${SESSION_SECRET:?Generate a session secret}
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Configure the HTTPS origin}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls_data:/data
+      - tls_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  tls_data:
+  tls_config:
